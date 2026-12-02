@@ -1,9 +1,16 @@
 import { FormEvent, useCallback, useEffect, useMemo, useState } from 'react'
 import type { Session } from '@supabase/supabase-js'
 import { supabase, Inscricao } from '../supabase'
+import { FAIXAS, GENEROS, rotuloFaixa, rotuloGenero } from '../opcoes'
 
 const fmtData = (iso: string) =>
   new Date(iso).toLocaleString('pt-BR', { dateStyle: 'short', timeStyle: 'short' })
+const fmtCel = (c: string | null) => {
+  if (!c) return '—'
+  const d = c.length > 11 ? c.slice(-11) : c
+  return d.length === 11 ? `(${d.slice(0, 2)}) ${d.slice(2, 7)}-${d.slice(7)}`
+    : d.length === 10 ? `(${d.slice(0, 2)}) ${d.slice(2, 6)}-${d.slice(6)}` : c
+}
 const diaChave = (d: Date) =>
   new Date(d.getTime() - d.getTimezoneOffset() * 60000).toISOString().slice(0, 10)
 
@@ -64,7 +71,15 @@ function Painel({ session }: { session: Session }) {
       }
     }
     const serie = [...porDia.entries()]
+    const contar = (opcoes: readonly { valor: string; rotulo: string }[], campo: 'genero' | 'faixa_etaria') => {
+      const linhas = opcoes.map((o) => ({ rotulo: o.rotulo, n: l.filter((r) => r[campo] === o.valor).length }))
+      const sem = l.filter((r) => !r[campo]).length
+      if (sem) linhas.push({ rotulo: 'Não respondido', n: sem })
+      return linhas
+    }
     return {
+      generos: contar(GENEROS, 'genero'),
+      faixas: contar(FAIXAS, 'faixa_etaria'),
       total: l.length,
       hoje: porDia.get(hoje) ?? 0,
       semana: serie.slice(-7).reduce((s, [, v]) => s + v, 0),
@@ -79,16 +94,16 @@ function Painel({ session }: { session: Session }) {
     const q = busca.trim().toLowerCase()
     if (!q) return dados ?? []
     return (dados ?? []).filter((r) =>
-      `${r.nome} ${r.sobrenome} ${r.pedido_oracao} ${r.nome_familia ?? ''}`.toLowerCase().includes(q),
+      `${r.nome_completo} ${r.email ?? ''} ${r.celular ?? ''} ${r.pedido_oracao} ${r.nome_familia ?? ''}`.toLowerCase().includes(q),
     )
   }, [dados, busca])
 
   function exportarCsv() {
     const esc = (v: string) => `"${v.replace(/"/g, '""')}"`
     const linhas = [
-      ['Data', 'Nome', 'Sobrenome', 'Família', 'Pedido de oração'].map(esc).join(';'),
+      ['Data', 'Nome completo', 'Gênero', 'Idade', 'E-mail', 'Celular', 'Família', 'Pedido de oração'].map(esc).join(';'),
       ...filtrado.map((r) =>
-        [fmtData(r.created_at), r.nome, r.sobrenome, r.nome_familia ?? '', r.pedido_oracao].map(esc).join(';'),
+        [fmtData(r.created_at), r.nome_completo, rotuloGenero(r.genero), rotuloFaixa(r.faixa_etaria), r.email ?? '', fmtCel(r.celular), r.nome_familia ?? '', r.pedido_oracao].map(esc).join(';'),
       ),
     ]
     const blob = new Blob(['﻿' + linhas.join('\r\n')], { type: 'text/csv;charset=utf-8' })
@@ -145,6 +160,24 @@ function Painel({ session }: { session: Session }) {
         </div>
       </section>
 
+      <section className="dist">
+        {([['Gênero', stats.generos], ['Faixa etária', stats.faixas]] as const).map(([titulo, linhas]) => (
+          <div className="card" key={titulo}>
+            <h2>{titulo}</h2>
+            {linhas.map((x) => {
+              const pct = stats.total ? Math.round((x.n / stats.total) * 100) : 0
+              return (
+                <div className="dist-linha" key={x.rotulo}>
+                  <span className="dist-rot">{x.rotulo}</span>
+                  <div className="dist-trilho"><div style={{ width: `${pct}%` }} /></div>
+                  <span className="dist-val">{x.n} · {pct}%</span>
+                </div>
+              )
+            })}
+          </div>
+        ))}
+      </section>
+
       <section className="card" style={{ marginTop: 20 }}>
         <div className="dash-top">
           <h2>Pedidos de oração ({filtrado.length})</h2>
@@ -156,20 +189,30 @@ function Painel({ session }: { session: Session }) {
         <div className="tabela-wrap">
           <table>
             <thead>
-              <tr><th>Data</th><th>Nome</th><th>Família</th><th>Pedido</th><th /></tr>
+              <tr><th>Data</th><th>Nome</th><th>Perfil</th><th>Contato</th><th>Família</th><th>Pedido</th><th /></tr>
             </thead>
             <tbody>
               {filtrado.map((r) => (
                 <tr key={r.id}>
                   <td className="nw">{fmtData(r.created_at)}</td>
-                  <td>{r.nome} {r.sobrenome}</td>
+                  <td>{r.nome_completo}</td>
+                  <td className="nw">{rotuloGenero(r.genero)}<br /><span className="muted">{rotuloFaixa(r.faixa_etaria)}</span></td>
+                  <td className="nw">
+                    {r.email ? <a href={`mailto:${r.email}`}>{r.email}</a> : '—'}
+                    <br />
+                    {r.celular ? (
+                      <a href={`https://wa.me/${r.celular.length <= 11 ? '55' + r.celular : r.celular}`} target="_blank" rel="noopener noreferrer">
+                        {fmtCel(r.celular)}
+                      </a>
+                    ) : '—'}
+                  </td>
                   <td>{r.nome_familia ?? '—'}</td>
                   <td className="pedido">{r.pedido_oracao}</td>
                   <td><button className="link" onClick={() => apagar(r.id)} aria-label="Apagar">✕</button></td>
                 </tr>
               ))}
               {dados && filtrado.length === 0 && (
-                <tr><td colSpan={5} className="muted">Nenhuma inscrição encontrada.</td></tr>
+                <tr><td colSpan={7} className="muted">Nenhuma inscrição encontrada.</td></tr>
               )}
             </tbody>
           </table>

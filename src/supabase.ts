@@ -7,8 +7,11 @@ export const supabase = createClient(
 
 export type Inscricao = {
   id: string
-  nome: string
-  sobrenome: string
+  nome_completo: string
+  email: string | null
+  celular: string | null
+  genero: string | null
+  faixa_etaria: string | null
   pedido_oracao: string
   nome_familia: string | null
   created_at: string
